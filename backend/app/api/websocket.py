@@ -6,6 +6,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.services.ffmpeg_stream import FFmpegAudioStream
 from app.services.deepgram_stt import DeepgramSTTService
+from app.services.claude_service import generate_meeting_insights  # ← new
 from app.db.session import AsyncSessionLocal
 from app.db.models import Meeting, Segment, Speaker
 
@@ -26,11 +27,11 @@ async def audio_stream(websocket: WebSocket):
     stop_sending = asyncio.Event()
     seen_segments: set[str] = set()
     seen_speakers: set[int] = set()
+    transcript_parts: list[str] = []  # collect text as we go
     frames_sent = 0
     chunks_received = 0
     bytes_received = 0
 
-    # Create meeting record when recording starts
     meeting_id = uuid.uuid4()
     async with AsyncSessionLocal() as db:
         meeting = Meeting(
@@ -80,7 +81,10 @@ async def audio_stream(websocket: WebSocket):
 
                 print(f"[Speaker {speaker}] {text}")
 
-                # Save speaker if first time seen
+                # Collect for full_transcript
+                transcript_parts.append(f"Speaker {speaker}: {text}")
+
+                # Save speaker first time seen
                 if speaker not in seen_speakers:
                     seen_speakers.add(speaker)
                     async with AsyncSessionLocal() as db:
@@ -92,7 +96,7 @@ async def audio_stream(websocket: WebSocket):
                         )
                         await db.commit()
 
-                # Save segment to DB
+                # Save segment
                 async with AsyncSessionLocal() as db:
                     db.add(
                         Segment(
@@ -145,7 +149,6 @@ async def audio_stream(websocket: WebSocket):
                 frames_sent += 1
             except Exception as error:
                 print("Deepgram send failed:", type(error).__name__, error)
-                print("Attempting Deepgram reconnect...")
                 try:
                     await stt.close()
                 except Exception:
@@ -188,8 +191,12 @@ async def audio_stream(websocket: WebSocket):
         await sender_task
         print(f"Frames sent to Deepgram: {frames_sent}")
 
-        transcript = await stt.close()
+        # ✅ Step 1: close Deepgram — no final transcript assembly
+        await stt.close()
         await transcript_task
+
+        full_transcript = "\n".join(transcript_parts)
+        started = datetime.now(timezone.utc)
 
         # Update meeting as completed
         async with AsyncSessionLocal() as db:
@@ -200,12 +207,29 @@ async def audio_stream(websocket: WebSocket):
                 meeting_obj.title = (
                     f"Meeting · {datetime.now(timezone.utc).strftime('%d %B %y')}"
                 )
+                meeting_obj.full_transcript = full_transcript
+                if meeting_obj.started_at:
+                    delta = datetime.now(timezone.utc) - meeting_obj.started_at.replace(
+                        tzinfo=timezone.utc
+                    )
+                    meeting_obj.duration_seconds = int(delta.total_seconds())
                 await db.commit()
                 print(f"Meeting {meeting_id} completed")
 
-        print("Final transcript:", transcript)
-
+        # ✅ Step 3: notify frontend meeting is done
         try:
-            await websocket.send_json({"type": "final", "transcript": transcript})
+            await websocket.send_json(
+                {
+                    "type": "meeting_completed",
+                    "meeting_id": str(meeting_id),
+                }
+            )
         except Exception:
             pass
+
+        # ✅ Step 3: trigger Claude insights in background (non-blocking)
+        if full_transcript.strip():
+            asyncio.create_task(
+                generate_meeting_insights(str(meeting_id), full_transcript)
+            )
+            print("Claude insights task started")

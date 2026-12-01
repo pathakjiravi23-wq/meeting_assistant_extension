@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import String, Float, Integer, ForeignKey, Text, TIMESTAMP, Boolean
+from sqlalchemy import String, Float, Integer, ForeignKey, Text, TIMESTAMP
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -25,6 +25,7 @@ class Meeting(Base):
     )
     duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(50), default="recording")
+    full_transcript: Mapped[str | None] = mapped_column(Text, nullable=True)  # ← new
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), default=datetime.utcnow
     )
@@ -55,10 +56,8 @@ class Speaker(Base):
     meeting_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("meetings.id", ondelete="CASCADE")
     )
-    speaker_index: Mapped[int] = mapped_column(
-        Integer, nullable=False
-    )  # Deepgram's 0,1,2,3
-    name: Mapped[str | None] = mapped_column(Text, nullable=True)  # user-assigned later
+    speaker_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), default=datetime.utcnow
     )
@@ -76,10 +75,8 @@ class Segment(Base):
         ForeignKey("meetings.id", ondelete="CASCADE")
     )
     speaker_index: Mapped[int] = mapped_column(Integer, nullable=False)
-    text: Mapped[str] = mapped_column(Text, nullable=False)  # raw transcript
-    start_time: Mapped[float] = mapped_column(
-        Float, nullable=False
-    )  # Deepgram result.start
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    start_time: Mapped[float] = mapped_column(Float, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), default=datetime.utcnow
     )
@@ -132,13 +129,9 @@ class Task(Base):
     meeting_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("meetings.id", ondelete="CASCADE")
     )
-    type: Mapped[str] = mapped_column(
-        String(50), nullable=False
-    )  # email | jira | slack
-    status: Mapped[str] = mapped_column(
-        String(50), default="pending"
-    )  # pending | running | done | failed
-    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)  # flexible task data
+    type: Mapped[str] = mapped_column(String(50), nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default="pending")
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
     result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), default=datetime.utcnow

@@ -1,8 +1,9 @@
+import { useEffect, useState } from "react"
 import { Bell, Plus, Puzzle, Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { sampleMeetings } from "@/data/meetings"
 import { NavItem } from "./SidebarItems"
 import { ProfileMenu } from "./ProfileMenu"
+import { fetchMeetings, formatDuration, formatDate, type MeetingListItem } from "@/lib/api"
 
 export type Nav = "meetings" | "plugins" | "updates"
 
@@ -17,14 +18,35 @@ type Props = {
 }
 
 export function Sidebar({
-    width,
-    open,
-    nav,
-    selectedMeetingId,
-    onNew,
-    onNavigate,
-    onSelectMeeting,
+    width, open, nav, selectedMeetingId,
+    onNew, onNavigate, onSelectMeeting,
 }: Props) {
+    const [meetings, setMeetings] = useState<MeetingListItem[]>([])
+    const [loading, setLoading] = useState(true)
+    const [error, setError] = useState(false)
+
+    const load = async () => {
+        try {
+            setError(false)
+            const data = await fetchMeetings()
+            setMeetings(data)
+        } catch {
+            setError(true)
+        } finally {
+            setLoading(false)
+        }
+    }
+
+    useEffect(() => {
+        load()
+    }, [])
+
+    // ✅ Reload when window focuses — picks up new meetings after recording
+    useEffect(() => {
+        window.addEventListener("focus", load)
+        return () => window.removeEventListener("focus", load)
+    }, [])
+
     return (
         <aside
             style={{ width }}
@@ -54,22 +76,47 @@ export function Sidebar({
                 <NavItem icon={<Bell size={15} />} label="Updates" active={nav === "updates"} onClick={() => onNavigate("updates")} />
             </nav>
 
-            <div className="mt-5 px-4 text-[11px] font-medium uppercase tracking-wider text-stone-400">Meetings</div>
+            <div className="mt-5 px-4 text-[11px] font-medium uppercase tracking-wider text-stone-400">
+                Meetings
+            </div>
+
             <div className="mt-2 flex-1 space-y-0.5 overflow-y-auto px-2">
-                {sampleMeetings.map((m) => (
+                {loading && (
+                    <p className="px-3 py-4 text-xs text-stone-400">Loading…</p>
+                )}
+                {error && (
+                    <p className="px-3 py-4 text-xs text-red-400">Could not load meetings</p>
+                )}
+                {!loading && !error && meetings.length === 0 && (
+                    <p className="px-3 py-4 text-xs text-stone-400">No meetings yet</p>
+                )}
+                {meetings.map((m) => (
                     <button
                         key={m.id}
                         onClick={() => onSelectMeeting(m.id)}
                         className={cn(
-                            "flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm transition",
-                            selectedMeetingId === m.id ? "bg-white shadow-soft" : "text-stone-600 hover:bg-warm-200"
+                            "flex w-full flex-col gap-0.5 rounded-md px-3 py-2 text-left text-sm transition",
+                            selectedMeetingId === m.id
+                                ? "bg-white shadow-soft"
+                                : "text-stone-600 hover:bg-warm-200"
                         )}
                     >
-                        <span className="truncate">{m.title}</span>
-                        <span className="shrink-0 text-[11px] text-stone-400">{m.durationMin}m</span>
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-sm font-medium text-stone-900">
+                                {m.title ?? "Untitled meeting"}
+                            </span>
+                            <span className="shrink-0 text-[11px] text-stone-400">
+                                {formatDuration(m.duration_seconds)}
+                            </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] text-stone-400">
+                            <span>{formatDate(m.started_at)}</span>
+                            {m.speaker_count > 0 && (
+                                <span>· {m.speaker_count} speaker{m.speaker_count > 1 ? "s" : ""}</span>
+                            )}
+                        </div>
                     </button>
                 ))}
-                <button className="w-full px-3 py-1.5 text-left text-xs text-brand-600 hover:underline">See more</button>
             </div>
 
             <ProfileMenu />
