@@ -6,7 +6,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.services.ffmpeg_stream import FFmpegAudioStream
 from app.services.deepgram_stt import DeepgramSTTService
-from app.services.claude_service import generate_meeting_insights  # ← new
+from app.services.llm_service import generate_meeting_insights  # ← new
 from app.db.session import AsyncSessionLocal
 from app.db.models import Meeting, Segment, Speaker
 

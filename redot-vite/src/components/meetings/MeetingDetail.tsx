@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react"
-import { CheckSquare, FileText, Lightbulb, MessageSquare, Loader2, User } from "lucide-react"
+import { useEffect, useState, useCallback } from "react"
+import { CheckSquare, FileText, Lightbulb, MessageSquare, Loader2, User, RefreshCw } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import {
     fetchMeeting, renameSpeaker, formatDuration, formatDate,
+    generateSummary, generateFlashcards, generateTasks,
     type MeetingDetail as MeetingDetailType,
     type Speaker,
 } from "@/lib/api"
@@ -31,8 +32,9 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState(false)
     const [tab, setTab] = useState<Tab>("summary")
+    const [generating, setGenerating] = useState<Tab | null>(null)
 
-    const load = async () => {
+    const load = useCallback(async () => {
         try {
             setError(false)
             setLoading(true)
@@ -43,25 +45,85 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
         } finally {
             setLoading(false)
         }
-    }
+    }, [meetingId])
 
     useEffect(() => {
         load()
         setTab("summary")
+        setGenerating(null)
     }, [meetingId])
 
-    if (loading) return (
-        <div className="flex h-40 items-center justify-center">
-            <Loader2 size={20} className="animate-spin text-stone-400" />
-        </div>
-    )
+    // Auto-generate summary when meeting first loads and has no summary
+    useEffect(() => {
+        if (meeting && !meeting.summary && tab === "summary" && !generating) {
+            handleTabClick("summary")
+        }
+    }, [meeting?.id])
 
-    if (error || !meeting) return (
-        <div className="py-10 text-center text-sm text-stone-400">
-            Could not load meeting.
-            <button onClick={load} className="ml-2 text-brand-500 underline">Retry</button>
-        </div>
-    )
+    const handleTabClick = async (t: Tab) => {
+        setTab(t)
+        if (!meeting) return
+
+        if (t === "summary" && !meeting.summary) {
+            setGenerating("summary")
+            try {
+                const summary = await generateSummary(meeting.id)
+                if (summary) setMeeting((m) => m ? { ...m, summary } : m)
+            } catch {
+                // silent fail — user can retry manually
+            } finally {
+                setGenerating(null)
+            }
+        }
+
+        if (t === "flashcards" && meeting.flashcards.length === 0) {
+            setGenerating("flashcards")
+            try {
+                const cards = await generateFlashcards(meeting.id)
+                if (cards.length) setMeeting((m) => m ? { ...m, flashcards: cards } : m)
+            } catch {
+                // silent fail
+            } finally {
+                setGenerating(null)
+            }
+        }
+
+        if (t === "tasks" && meeting.tasks.length === 0) {
+            setGenerating("tasks")
+            try {
+                const tasks = await generateTasks(meeting.id)
+                if (tasks.length) setMeeting((m) => m ? { ...m, tasks } : m)
+            } catch {
+                // silent fail
+            } finally {
+                setGenerating(null)
+            }
+        }
+    }
+
+    // Manual regenerate — clears cache and re-fetches
+    const handleRegenerate = async (t: Tab) => {
+        if (!meeting || generating) return
+        setGenerating(t)
+        try {
+            if (t === "summary") {
+                const summary = await generateSummary(meeting.id)
+                if (summary) setMeeting((m) => m ? { ...m, summary } : m)
+            }
+            if (t === "flashcards") {
+                const cards = await generateFlashcards(meeting.id)
+                if (cards.length) setMeeting((m) => m ? { ...m, flashcards: cards } : m)
+            }
+            if (t === "tasks") {
+                const tasks = await generateTasks(meeting.id)
+                if (tasks.length) setMeeting((m) => m ? { ...m, tasks } : m)
+            }
+        } catch {
+            // silent fail
+        } finally {
+            setGenerating(null)
+        }
+    }
 
     const handleSpeakerRename = async (speaker: Speaker, name: string) => {
         if (!name.trim() || name === speaker.name) return
@@ -80,9 +142,24 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
     }
 
     const speakerLabel = (index: number) => {
-        const s = meeting.speakers.find((sp) => sp.speaker_index === index)
+        const s = meeting?.speakers.find((sp) => sp.speaker_index === index)
         return s?.name ?? `Speaker ${index}`
     }
+
+    if (loading) return (
+        <div className="flex h-40 items-center justify-center">
+            <Loader2 size={20} className="animate-spin text-stone-400" />
+        </div>
+    )
+
+    if (error || !meeting) return (
+        <div className="py-10 text-center text-sm text-stone-400">
+            Could not load meeting.
+            <button onClick={load} className="ml-2 text-brand-500 underline">
+                Retry
+            </button>
+        </div>
+    )
 
     return (
         <div className="flex w-full flex-col gap-4">
@@ -91,7 +168,7 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
                     <CardTitle className="text-base">
                         {meeting.title ?? "Untitled meeting"}
                     </CardTitle>
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex flex-wrap items-center gap-2">
                         <CardDescription>
                             {formatDate(meeting.started_at)}
                             {meeting.duration_seconds
@@ -108,46 +185,56 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
                 </CardHeader>
 
                 <CardContent className="space-y-4">
-                    {/* Tabs */}
+                    {/* Tab bar */}
                     <div className="flex gap-1 rounded-md bg-warm-100 p-1">
                         {tabs.map((t) => (
                             <button
                                 key={t.id}
-                                onClick={() => setTab(t.id)}
+                                onClick={() => handleTabClick(t.id)}
+                                disabled={generating !== null}
                                 className={cn(
-                                    "flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition",
+                                    "flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition disabled:opacity-60",
                                     tab === t.id
                                         ? "bg-white text-stone-900 shadow-soft"
                                         : "text-stone-500 hover:text-stone-900"
                                 )}
                             >
-                                {t.icon} {t.label}
+                                {generating === t.id
+                                    ? <Loader2 size={12} className="animate-spin" />
+                                    : t.icon
+                                }
+                                {t.label}
                             </button>
                         ))}
                     </div>
 
-                    {/* Summary tab */}
+                    {/* ── Summary tab ── */}
                     {tab === "summary" && (
                         <div className="space-y-4">
-                            {meeting.summary ? (
-                                <p className="text-sm leading-relaxed text-stone-700">
-                                    {meeting.summary}
-                                </p>
-                            ) : (
-                                <div className="rounded-md bg-warm-100 px-4 py-6 text-center text-sm text-stone-400">
-                                    <Loader2 size={16} className="mx-auto mb-2 animate-spin" />
-                                    AI insights are being generated…
-                                    <br />
-                                    <button
-                                        onClick={load}
-                                        className="mt-2 text-xs text-brand-500 underline"
-                                    >
-                                        Refresh
-                                    </button>
+                            {generating === "summary" && (
+                                <GeneratingState text="Generating summary…" />
+                            )}
+                            {!generating && meeting.summary && (
+                                <div className="space-y-2">
+                                    <div className="flex items-start justify-between gap-2">
+                                        <p className="text-sm leading-relaxed text-stone-700">
+                                            {meeting.summary}
+                                        </p>
+                                        <button
+                                            onClick={() => handleRegenerate("summary")}
+                                            title="Regenerate"
+                                            className="mt-0.5 shrink-0 rounded p-1 text-stone-400 hover:bg-warm-200 hover:text-stone-700"
+                                        >
+                                            <RefreshCw size={12} />
+                                        </button>
+                                    </div>
                                 </div>
                             )}
+                            {!generating && !meeting.summary && (
+                                <Empty text="Could not generate summary." />
+                            )}
 
-                            {/* Speakers section */}
+                            {/* Speakers */}
                             {meeting.speakers.length > 0 && (
                                 <div>
                                     <p className="mb-2 text-xs font-medium uppercase tracking-wide text-stone-400">
@@ -167,9 +254,9 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
                         </div>
                     )}
 
-                    {/* Transcript tab */}
+                    {/* ── Transcript tab ── */}
                     {tab === "transcript" && (
-                        <div className="space-y-2 max-h-96 overflow-y-auto">
+                        <div className="max-h-96 space-y-2 overflow-y-auto">
                             {meeting.segments.length === 0 && (
                                 <Empty text="No transcript segments." />
                             )}
@@ -190,46 +277,81 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
                         </div>
                     )}
 
-                    {/* Flashcards tab */}
+                    {/* ── Flashcards tab ── */}
                     {tab === "flashcards" && (
                         <div className="space-y-2">
-                            {meeting.flashcards.length === 0 && (
-                                <Empty text={meeting.summary ? "No flashcards generated." : "Generating flashcards…"} />
+                            {generating === "flashcards" && (
+                                <GeneratingState text="Generating flashcards…" />
                             )}
-                            {meeting.flashcards.map((f) => (
-                                <FlipCard key={f.id} question={f.question} answer={f.answer} />
-                            ))}
+                            {!generating && meeting.flashcards.length === 0 && (
+                                <div className="py-6 text-center">
+                                    <p className="mb-3 text-sm text-stone-400">No flashcards yet.</p>
+                                    <button
+                                        onClick={() => handleRegenerate("flashcards")}
+                                        className="rounded-md border border-stone-200 px-3 py-1.5 text-xs text-stone-600 hover:bg-warm-100"
+                                    >
+                                        Generate flashcards
+                                    </button>
+                                </div>
+                            )}
+                            {!generating && meeting.flashcards.length > 0 && (
+                                <>
+                                    <p className="text-xs text-stone-400">
+                                        {meeting.flashcards.length} cards · tap to flip
+                                    </p>
+                                    {meeting.flashcards.map((f) => (
+                                        <FlipCard key={f.id} question={f.question} answer={f.answer} />
+                                    ))}
+                                </>
+                            )}
                         </div>
                     )}
 
-                    {/* Tasks tab */}
+                    {/* ── Tasks tab ── */}
                     {tab === "tasks" && (
                         <div className="space-y-2">
-                            {meeting.tasks.length === 0 && (
-                                <Empty text={meeting.summary ? "No action items found." : "Generating tasks…"} />
+                            {generating === "tasks" && (
+                                <GeneratingState text="Extracting action items…" />
                             )}
-                            {meeting.tasks
-                                .filter((t) => t.type === "action_item")
-                                .map((t) => (
-                                    <div
-                                        key={t.id}
-                                        className="flex items-start justify-between gap-3 rounded-md border border-stone-200 bg-white px-3 py-2.5"
+                            {!generating && meeting.tasks.length === 0 && (
+                                <div className="py-6 text-center">
+                                    <p className="mb-3 text-sm text-stone-400">No tasks found yet.</p>
+                                    <button
+                                        onClick={() => handleRegenerate("tasks")}
+                                        className="rounded-md border border-stone-200 px-3 py-1.5 text-xs text-stone-600 hover:bg-warm-100"
                                     >
-                                        <div className="min-w-0">
-                                            <p className="text-sm text-stone-900">{t.payload.task}</p>
-                                            {t.payload.owner && t.payload.owner !== "unknown" && (
-                                                <p className="text-[11px] text-stone-400">
-                                                    Owner: {t.payload.owner}
-                                                </p>
-                                            )}
-                                        </div>
-                                        {t.payload.due && (
-                                            <Badge tone="brand">{t.payload.due}</Badge>
-                                        )}
-                                    </div>
-                                ))}
-                            {/* Key decisions */}
-                            {meeting.tasks.filter((t) => t.type === "decision").length > 0 && (
+                                        Extract action items
+                                    </button>
+                                </div>
+                            )}
+                            {!generating && meeting.tasks.filter((t) => t.type === "action_item").length > 0 && (
+                                <>
+                                    <p className="text-xs font-medium uppercase tracking-wide text-stone-400">
+                                        Action items
+                                    </p>
+                                    {meeting.tasks
+                                        .filter((t) => t.type === "action_item")
+                                        .map((t) => (
+                                            <div
+                                                key={t.id}
+                                                className="flex items-start justify-between gap-3 rounded-md border border-stone-200 bg-white px-3 py-2.5"
+                                            >
+                                                <div className="min-w-0">
+                                                    <p className="text-sm text-stone-900">{t.payload.task}</p>
+                                                    {t.payload.owner && t.payload.owner !== "unknown" && (
+                                                        <p className="text-[11px] text-stone-400">
+                                                            Owner: {t.payload.owner}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                                {t.payload.due && (
+                                                    <Badge tone="brand">{t.payload.due}</Badge>
+                                                )}
+                                            </div>
+                                        ))}
+                                </>
+                            )}
+                            {!generating && meeting.tasks.filter((t) => t.type === "decision").length > 0 && (
                                 <>
                                     <p className="pt-2 text-xs font-medium uppercase tracking-wide text-stone-400">
                                         Key decisions
@@ -254,7 +376,16 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
     )
 }
 
-// ── Speaker rename row ─────────────────────────────────────────
+// ── Helpers ───────────────────────────────────────────────────
+
+function GeneratingState({ text }: { text: string }) {
+    return (
+        <div className="flex items-center justify-center gap-2 rounded-md bg-warm-100 py-6 text-sm text-stone-400">
+            <Loader2 size={15} className="animate-spin" />
+            {text}
+        </div>
+    )
+}
 
 function SpeakerRow({
     speaker,
@@ -297,8 +428,6 @@ function SpeakerRow({
         </div>
     )
 }
-
-// ── Flip card ──────────────────────────────────────────────────
 
 function FlipCard({ question, answer }: { question: string; answer: string }) {
     const [flipped, setFlipped] = useState(false)

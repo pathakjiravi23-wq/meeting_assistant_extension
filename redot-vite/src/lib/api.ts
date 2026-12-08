@@ -96,3 +96,23 @@ export function formatDate(iso: string | null): string {
         year: "2-digit",
     })
 }
+export async function generateSummary(meetingId: string): Promise<string | null> {
+    const r = await fetch(`${BASE}/api/meetings/${meetingId}/summary`, { method: "POST" })
+    if (!r.ok) return null
+    const data = await r.json()
+    return data.summary ?? null
+}
+
+export async function generateFlashcards(meetingId: string): Promise<Flashcard[]> {
+    const r = await fetch(`${BASE}/api/meetings/${meetingId}/flashcards`, { method: "POST" })
+    if (!r.ok) return []
+    const data = await r.json()
+    return data.flashcards ?? []
+}
+
+export async function generateTasks(meetingId: string): Promise<Task[]> {
+    const r = await fetch(`${BASE}/api/meetings/${meetingId}/tasks`, { method: "POST" })
+    if (!r.ok) return []
+    const data = await r.json()
+    return data.tasks ?? []
+}

@@ -222,3 +222,95 @@ async def rename_speaker(speaker_id: str, body: RenameSpeakerBody):
         s.name = body.name.strip()
         await db.commit()
         return {"ok": True, "name": s.name}
+
+
+from app.services.llm_service import (
+    generate_summary,
+    generate_flashcards,
+    generate_tasks,
+)
+
+
+# ── POST /api/meetings/{id}/summary ───────────────────────────
+@router.post("/{meeting_id}/summary")
+async def create_summary(meeting_id: str):
+    """Generate summary on demand if it doesn't exist."""
+    # Check if exists first
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(Summary).where(Summary.meeting_id == uuid.UUID(meeting_id))
+        )
+        existing = result.scalar_one_or_none()
+        if existing:
+            return {"summary": existing.content}
+
+    summary = await generate_summary(meeting_id)
+    if not summary:
+        raise HTTPException(status_code=500, detail="Failed to generate summary")
+    return {"summary": summary}
+
+
+# ── POST /api/meetings/{id}/flashcards ────────────────────────
+@router.post("/{meeting_id}/flashcards")
+async def create_flashcards(meeting_id: str):
+    """Generate flashcards on demand if they don't exist."""
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(Flashcard).where(Flashcard.meeting_id == uuid.UUID(meeting_id))
+        )
+        existing = result.scalars().all()
+        if existing:
+            return {
+                "flashcards": [
+                    {"id": str(f.id), "question": f.question, "answer": f.answer}
+                    for f in existing
+                ]
+            }
+
+    await generate_flashcards(meeting_id)
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(Flashcard).where(Flashcard.meeting_id == uuid.UUID(meeting_id))
+        )
+        cards = result.scalars().all()
+    return {
+        "flashcards": [
+            {"id": str(f.id), "question": f.question, "answer": f.answer} for f in cards
+        ]
+    }
+
+
+# ── POST /api/meetings/{id}/tasks ─────────────────────────────
+@router.post("/{meeting_id}/tasks")
+async def create_tasks(meeting_id: str):
+    """Generate tasks on demand if they don't exist."""
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(Task).where(Task.meeting_id == uuid.UUID(meeting_id))
+        )
+        existing = result.scalars().all()
+        if existing:
+            return {
+                "tasks": [
+                    {
+                        "id": str(t.id),
+                        "type": t.type,
+                        "status": t.status,
+                        "payload": t.payload,
+                    }
+                    for t in existing
+                ]
+            }
+
+    await generate_tasks(meeting_id)
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(Task).where(Task.meeting_id == uuid.UUID(meeting_id))
+        )
+        tasks = result.scalars().all()
+    return {
+        "tasks": [
+            {"id": str(t.id), "type": t.type, "status": t.status, "payload": t.payload}
+            for t in tasks
+        ]
+    }
